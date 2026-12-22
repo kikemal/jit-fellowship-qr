@@ -1,1 +1,22 @@
 :root{font-family:'Noto Serif Ethiopic',Georgia,serif;color:#fff6e5;background:#172c26;font-synthesis:none}*{box-sizing:border-box}body{margin:0;min-width:0}button{font:inherit;cursor:pointer;min-height:48px;padding:.65rem 1.3rem;border-radius:999px;border:1px solid transparent}button:focus-visible{outline:3px solid #fff6e5;outline-offset:3px}.shell{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:calc(1rem + env(safe-area-inset-top)) max(1.2rem,env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) max(1.2rem,env(safe-area-inset-left));background:radial-gradient(ellipse at 80% 5%,#a4743c,#5e432b 45%,#241e18 100%)}.shell[data-scene=water],.shell[data-scene=village],.shell[data-scene=end]{background:radial-gradient(ellipse at 80% 5%,#257d86,#0f4c5c 45%,#102d35 100%)}.header,.controls,.reader,.progress,.status{width:min(100%,44rem);margin-inline:auto}.header{display:flex;align-items:center;justify-content:space-between;gap:1rem;font-family:system-ui,sans-serif;letter-spacing:.1em;font-size:.75rem}.counter{letter-spacing:0}.progress{height:4px;margin-top:1rem;accent-color:#e4bb77}.reader{flex:1;display:flex;flex-direction:column;justify-content:center;padding-block:2rem;outline:none}.title{font-size:clamp(2rem,7vw,3.5rem);line-height:1.5;margin:0 0 1rem}.passage{font-size:clamp(1.25rem,4.8vw,1.8rem);line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;text-shadow:0 1px 3px #241e18}.controls{display:flex;justify-content:space-between;gap:.75rem;flex-wrap:wrap}.primary{background:#fff6e5;color:#29251c}.secondary{background:transparent;color:#fff6e5;border-color:#fff6e5}.status{font: .9rem system-ui,sans-serif}.status:empty{display:none}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+/* 3D world. The .has-world rules apply only while WebGL is running. */
+.world {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 100vh;
+  height: 100lvh; /* Stays the same size when a phone's address bar hides. */
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 80% 5%, #a4743c, #5e432b 45%, #241e18 100%);
+}
+.world canvas { display: block; transition: opacity .3s; }
+#app { position: relative; }
+.has-world .shell[data-scene] {
+  background: linear-gradient(#1c1610cc, #1c161000 9rem, #1c161000 55%, #1c1610b3);
+}
+.has-world .reader { justify-content: flex-end; padding-block: 38vh 1.25rem; }
+.has-world .passage { padding: .9rem 1.1rem; border-radius: 1rem; background: #1c1610c7; }
+.has-world .title { text-shadow: 0 2px 12px #1c1610, 0 0 3px #1c1610; }
+.has-world .secondary { background: #1c1610b3; }
+@media (prefers-reduced-motion: reduce) { .world canvas { transition: none; } }

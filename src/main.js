@@ -5,6 +5,7 @@ import { scenes, labels } from './content.js';
 const app = document.querySelector('#app');
 let index = 0;
 let touchStart = null;
+let world = null;
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -50,6 +51,24 @@ function render() {
   else nav.append(button(labels.replay, () => go(0)), button(labels.share, share, true));
   const status = el('p', 'status'); status.id = 'status'; status.setAttribute('role', 'status');
   shell.append(header, progress, main, nav, status); app.append(shell);
+  world?.setScene(index);
+}
+// The 3D world loads after the story, in its own file, so text is never delayed.
+// If WebGL or the download fails, the gradient background simply stays.
+async function loadWorld() {
+  const container = el('div', 'world');
+  container.setAttribute('aria-hidden', 'true');
+  document.body.prepend(container);
+  try {
+    const { createWorld } = await import('./world/index.js');
+    world = createWorld(container, {
+      sceneIndex: index,
+      onAvailable: ready => document.documentElement.classList.toggle('has-world', ready)
+    });
+  } catch (err) {
+    container.remove();
+    console.info('3D background unavailable, using the gradient instead.', err);
+  }
 }
 document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') go(index + 1);
@@ -63,3 +82,4 @@ document.addEventListener('touchend', e => {
   touchStart = null;
 }, { passive: true });
 render();
+loadWorld();
