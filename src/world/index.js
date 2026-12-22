@@ -1,18 +1,30 @@
 import {
-  ACESFilmicToneMapping, DirectionalLight, Fog, HemisphereLight, PCFShadowMap, PerspectiveCamera,
-  Scene, Vector3, WebGLRenderer
+  ACESFilmicToneMapping, Color, DirectionalLight, Fog, HemisphereLight, PCFShadowMap,
+  PerspectiveCamera, PointLight, Scene, Vector3, WebGLRenderer
 } from 'three';
 import { clamp01, lerp, smoothstep } from './helpers.js';
 import { createLandscape, groundHeight, HAZE } from './landscape.js';
 import { createWell } from './well.js';
 import { createJar, createStranger, createWoman } from './figures.js';
+import { createBurden } from './burden.js';
+import { createWater, createWetness } from './water.js';
 import { shots, worldAt } from './shots.js';
+import { moodAt } from './mood.js';
 
 const MAX_PIXEL_RATIO = 1.5;
 const MOVE_TIME = 0.7;        // Higher is slower. A move settles in roughly 4x this many seconds.
+const MOOD_SECONDS = 5;       // How long the burden, light and water take to play out going forward.
+const MOOD_BACK_SPEED = 3;    // Going back restores the earlier look this many times faster.
 const AMBIENT_SECONDS = 4;    // Dust and shimmer ease to a stop this long after a move.
+const FOUNTAIN_SECONDS = 14;  // Running water is given longer before it rests.
 const CUT_FADE_MS = 300;      // Matches the canvas opacity transition in style.css.
 const SLOW_FRAME_MS = 28;
+const FOUNTAIN_SCENES = [6, 7]; // Scenes 7 and 8, counting from zero.
+
+// Light colors for [dry noon, living water, evening].
+const SUN = ['#fff0d0', '#fff1dc', '#ffd9a6'].map(color => new Color(color));
+const SKY_FILL = ['#f6dfb4', '#dcefe6', '#b9d6d6'].map(color => new Color(color));
+const GROUND_FILL = ['#8d6233', '#3b7d76', '#2c5f62'].map(color => new Color(color));
 
 /**
  * Draws the 3D world into `container`. Throws if WebGL is unavailable; the
@@ -24,6 +36,8 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   const time = { value: 0 };
   const pixelRatio = { value: 1 };
   let maxPixelRatio = MAX_PIXEL_RATIO;
+  // Start modest phones with fewer particles; watchSpeed() can also switch this on.
+  let low = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3;
 
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
@@ -43,19 +57,28 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   sun.shadow.mapSize.set(1024, 1024);
   Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
   sun.shadow.normalBias = 0.03;
-  scene.add(sun, sun.target, new HemisphereLight('#f6dfb4', '#8d6233', 1.3));
+  const fill = new HemisphereLight('#f6dfb4', '#8d6233', 1.3);
+  // Always in the scene, even at zero: adding a light later would force every
+  // material to recompile and cause a visible stutter.
+  const mercyLight = new PointLight('#ffb765', 0, 8, 1.6);
+  mercyLight.position.set(-1.5, 1.5, 1.5);
+  scene.add(sun, sun.target, fill, mercyLight);
 
-  const { group: landscape, shimmer } = createLandscape({ time, pixelRatio, sunDirection });
+  const wetness = createWetness(time);
+  const landscape = createLandscape({ time, pixelRatio, sunDirection, wetness, fog: scene.fog });
+  const water = createWater({ time, pixelRatio, wetness });
+  const burden = createBurden();
   const woman = createWoman();
   const stranger = createStranger();
   const jar = createJar();
-  scene.add(landscape, createWell(), woman.group, stranger.group, jar.group);
+  scene.add(landscape.group, createWell(), woman.group, stranger.group, jar.group, burden.mesh, water.group);
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const jarOnGround = new Vector3(1.55, 0, 1.25);
   const jarCarried = new Vector3();
   const jarSwing = new Vector3(1.55, 1.75, 1.25);
-  let position = sceneIndex;
+  let position = sceneIndex;     // Where the camera and figures are in the story.
+  let moodPosition = sceneIndex; // Where the effects are. They follow at a calmer pace.
   let target = sceneIndex;
   let velocity = 0;
   let ambient = 0;
@@ -101,7 +124,24 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
       tz + (state.camera[2] - tz) * distance
     );
     camera.lookAt(tx, ty, tz);
+    applyMood();
     renderer.shadowMap.needsUpdate = true;
+  }
+
+  function applyMood() {
+    const mood = moodAt(moodPosition);
+    const blend = (color, [dry, living, evening]) =>
+      color.lerpColors(dry, living, mood.living).lerp(evening, mood.evening);
+    blend(sun.color, SUN);
+    blend(fill.color, SKY_FILL);
+    blend(fill.groundColor, GROUND_FILL);
+    sun.intensity = 3.6 - mood.softness * 1.1 - mood.evening * 0.7;
+    sun.shadow.intensity = 1 - mood.softness * 0.5;
+    fill.intensity = 1.3 + mood.softness * 0.7;
+    mercyLight.intensity = mood.mercy * 6;
+    landscape.setMood(mood);
+    burden.setMood(mood);
+    water.setMood(mood, camera);
   }
 
   function resize() {
@@ -115,15 +155,29 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     const portrait = clamp01((1.1 - camera.aspect) / 0.6);
     camera.fov = lerp(40, 60, portrait);
     // Slide the picture up so the action sits above the story text.
-    camera.setViewOffset(width, height, 0, height * lerp(0.13, 0.19, portrait), width, height);
+    camera.setViewOffset(width, height, 0, height * lerp(0.17, 0.19, portrait), width, height);
     pose();
     draw();
   }
 
   function draw() {
     if (contextLost || document.hidden) return;
-    shimmer.visible = !reducedMotion.matches && maxPixelRatio === MAX_PIXEL_RATIO;
+    const quality = { moving: !reducedMotion.matches, low };
+    landscape.setQuality(quality);
+    water.setQuality(quality);
     renderer.render(scene, camera);
+  }
+
+  const settled = () => position === target && moodPosition === target;
+  const restTime = () => FOUNTAIN_SCENES.includes(target) ? FOUNTAIN_SECONDS : AMBIENT_SECONDS;
+
+  // Effects move at a steady pace, faster when they are far behind or going back.
+  // moodAt() eases each effect, so this can change direction at any moment.
+  function advanceMood(dt) {
+    const gap = target - moodPosition;
+    const speed = Math.max(1, Math.abs(gap)) ** 2.5 * (gap < 0 ? MOOD_BACK_SPEED : 1) / MOOD_SECONDS;
+    const step = speed * dt;
+    moodPosition = Math.abs(gap) <= step ? target : moodPosition + Math.sign(gap) * step;
   }
 
   // Critically damped spring: smooth start and stop, no overshoot, and it stays
@@ -142,14 +196,14 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     }
   }
 
-  // On a slow phone, give up the shimmer and some sharpness to stay smooth.
+  // On a slow phone, give up the shimmer, some particles and some sharpness.
   function watchSpeed(ms) {
     if (maxPixelRatio === 1) return;
     slowSamples.push(ms);
     if (slowSamples.length < 50) return;
     const median = slowSamples.sort((a, b) => a - b)[25];
     slowSamples = [];
-    if (median > SLOW_FRAME_MS) { maxPixelRatio = 1; resize(); }
+    if (median > SLOW_FRAME_MS) { maxPixelRatio = 1; low = true; resize(); }
   }
 
   function frame(now) {
@@ -158,16 +212,17 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     if (lastFrame) watchSpeed(elapsed);
     lastFrame = now;
     const dt = Math.min(elapsed / 1000, 0.05);
-    if (position !== target) {
-      advance(dt);
+    if (!settled()) {
+      if (position !== target) advance(dt);
+      advanceMood(dt);
       pose();
-      ambient = AMBIENT_SECONDS;
+      ambient = restTime();
     } else {
       ambient = Math.max(0, ambient - dt);
     }
     time.value += dt * smoothstep(0, AMBIENT_SECONDS * 0.75, ambient);
     draw();
-    if (position !== target || ambient > 0) wake();
+    if (!settled() || ambient > 0) wake();
     else lastFrame = 0; // Nothing is moving, so stop drawing until the next scene.
   }
 
@@ -181,7 +236,7 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   }
   function jumpTo(index) {
     sleep();
-    position = target = index;
+    position = moodPosition = target = index;
     velocity = 0;
     ambient = 0;
     pose();
@@ -201,18 +256,18 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
       cutTimer = setTimeout(() => {
         jumpTo(next);
         canvas.style.opacity = '';
-        ambient = AMBIENT_SECONDS;
+        ambient = restTime();
         wake();
       }, CUT_FADE_MS);
       return;
     }
-    if (!ambient) ambient = AMBIENT_SECONDS;
+    ambient = Math.max(ambient, AMBIENT_SECONDS);
     wake();
   }
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) sleep();
-    else { draw(); if (position !== target || ambient > 0) wake(); }
+    else { draw(); if (!settled() || ambient > 0) wake(); }
   });
   reducedMotion.addEventListener('change', () => { if (reducedMotion.matches) jumpTo(target); else draw(); });
   canvas.addEventListener('webglcontextlost', event => {
@@ -229,8 +284,10 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
 
   container.append(canvas);
   resize();
+  // Prepare hidden effects now, so the water does not stutter when it first appears.
+  renderer.compile(scene, camera);
   new ResizeObserver(resize).observe(container);
-  if (!reducedMotion.matches) { ambient = AMBIENT_SECONDS; wake(); }
+  if (!reducedMotion.matches) { ambient = restTime(); wake(); }
   onAvailable(true);
   return { setScene };
 }

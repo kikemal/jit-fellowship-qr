@@ -4,8 +4,15 @@ import {
   ShaderMaterial, SphereGeometry
 } from 'three';
 import { clamp01, lerp, matte, seededRandom, shadowed, smoothstep } from './helpers.js';
+import { wettable } from './water.js';
 
 export const HAZE = '#d8b27a';
+const DUST_COUNT = 130;
+const DUST_COUNT_LOW = 60;
+
+// Sky colors for the dry noon, the living water, and the evening after it.
+const HORIZON = [HAZE, '#efe2c6', '#e6d3ae'].map(color => new Color(color));
+const ZENITH = ['#a98c62', '#2f7f88', '#1b535f'].map(color => new Color(color));
 export const VILLAGE = { x: 13, z: -38 };
 
 // Flat around the well, gently rolling further out.
@@ -19,7 +26,7 @@ function distanceToPath(x, z) {
   return Math.hypot(x - VILLAGE.x * t, z - VILLAGE.z * t);
 }
 
-function createGround() {
+function createGround(wetness) {
   const random = seededRandom(11);
   const geometry = new PlaneGeometry(130, 130, 72, 72).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
@@ -35,14 +42,14 @@ function createGround() {
     color.lerpColors(dry, pale, clamp01(random() * 0.45 + worn * 0.6)).toArray(colors, i * 3);
   }
   geometry.setAttribute('color', new BufferAttribute(colors, 3));
-  const ground = new Mesh(geometry, matte('#ffffff', { vertexColors: true }));
+  const ground = new Mesh(geometry, wettable(matte('#ffffff', { vertexColors: true }), wetness));
   ground.receiveShadow = true;
   return ground;
 }
 
-function createRocks() {
+function createRocks(wetness) {
   const random = seededRandom(23);
-  const rocks = shadowed(new InstancedMesh(new DodecahedronGeometry(1, 0), matte('#94714a'), 46));
+  const rocks = shadowed(new InstancedMesh(new DodecahedronGeometry(1, 0), wettable(matte('#94714a'), wetness), 46));
   const item = new Object3D();
   for (let i = 0; i < rocks.count; i++) {
     const angle = random() * Math.PI * 2;
@@ -60,9 +67,9 @@ function createRocks() {
   return rocks;
 }
 
-function createHills() {
+function createHills(wetness) {
   const random = seededRandom(37);
-  const hills = new InstancedMesh(new ConeGeometry(1, 1, 6), matte('#a97b4b'), 20);
+  const hills = new InstancedMesh(new ConeGeometry(1, 1, 6), wettable(matte('#a97b4b'), wetness), 20);
   const item = new Object3D();
   for (let i = 0; i < hills.count; i++) {
     const angle = (i / hills.count) * Math.PI * 2 + random() * 0.2;
@@ -76,11 +83,37 @@ function createHills() {
   return hills;
 }
 
-function createVillage() {
+// A soft halo in front of each doorway, drawn as seven points.
+function createLampGlow(lamps, pixelRatio) {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(lamps), 3));
+  return new Points(geometry, new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    uniforms: { pixelRatio, strength: { value: 0 } },
+    vertexShader: `
+      uniform float pixelRatio;
+      void main() {
+        vec4 view = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = 1900.0 / -view.z * pixelRatio;
+      }`,
+    fragmentShader: `
+      uniform float strength;
+      void main() {
+        float d = 1.0 - smoothstep(0.0, 0.5, length(gl_PointCoord - 0.5));
+        gl_FragColor = vec4(1.0, 0.7, 0.34, d * d * 0.6 * strength);
+      }`
+  }));
+}
+
+function createVillage(pixelRatio) {
   const village = new Group();
   const wall = matte('#c9995f');
   const roof = matte('#a87545');
-  const opening = matte('#4a3323');
+  const opening = matte('#4a3323', { emissive: '#ffb052', emissiveIntensity: 0 });
+  const lamps = [];
   const houses = [
     [-5, 1, 3, 2.2, 2.6], [-1.6, -1.5, 3.4, 3.2, 3], [2.2, 0.6, 2.8, 2.4, 2.6],
     [5.4, -1, 3.2, 2.9, 2.8], [0.4, -5, 3, 4.2, 3], [-4.4, -4.5, 3.4, 3, 3], [8.4, 1, 2.6, 2, 2.4]
@@ -93,13 +126,25 @@ function createVillage() {
     cap.position.y = height;
     const door = new Mesh(new BoxGeometry(0.7, 1.4, 0.1), opening);
     door.position.set(width * 0.15, 0.7, depth / 2);
-    house.add(body, cap, door);
+    const window = new Mesh(new BoxGeometry(0.45, 0.5, 0.1), opening);
+    window.position.set(width * -0.25, height * 0.62, depth / 2);
+    house.add(body, cap, door, window);
+    lamps.push(x + width * 0.15, 0.9, z + depth / 2 + 0.4);
     house.position.set(x, 0, z);
     house.rotation.y = x * 0.05;
     village.add(house);
   }
   village.position.set(VILLAGE.x, groundHeight(VILLAGE.x, VILLAGE.z) - 0.3, VILLAGE.z);
-  return village;
+  const glow = createLampGlow(lamps, pixelRatio);
+  village.add(glow);
+  return {
+    village,
+    setLight(amount) {
+      opening.emissiveIntensity = amount * 2.2;
+      glow.visible = amount > 0.01;
+      glow.material.uniforms.strength.value = amount;
+    }
+  };
 }
 
 function createSky(sunDirection) {
@@ -138,7 +183,7 @@ function createSky(sunDirection) {
 
 function createDust(time, pixelRatio) {
   const random = seededRandom(51);
-  const count = 130;
+  const count = DUST_COUNT;
   const positions = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
   for (let i = 0; i < count; i++) {
@@ -151,10 +196,11 @@ function createDust(time, pixelRatio) {
   const dust = new Points(geometry, new ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { time, pixelRatio },
+    uniforms: { time, pixelRatio, strength: { value: 1 } },
     vertexShader: `
       uniform float time;
       uniform float pixelRatio;
+      uniform float strength;
       attribute float seed;
       varying float vAlpha;
       void main() {
@@ -165,12 +211,12 @@ function createDust(time, pixelRatio) {
         gl_Position = projectionMatrix * view;
         gl_PointSize = min((14.0 + seed * 22.0) / -view.z, 9.0) * pixelRatio;
         // Fade near the wrap edges so grains never pop in or out.
-        vAlpha = (0.22 + seed * 0.3) * smoothstep(9.0, 7.0, abs(p.x));
+        vAlpha = (0.22 + seed * 0.3) * (1.0 - smoothstep(7.0, 9.0, abs(p.x))) * strength;
       }`,
     fragmentShader: `
       varying float vAlpha;
       void main() {
-        float soft = smoothstep(0.5, 0.05, length(gl_PointCoord - 0.5));
+        float soft = 1.0 - smoothstep(0.05, 0.5, length(gl_PointCoord - 0.5));
         gl_FragColor = vec4(vec3(1.0, 0.92, 0.75), soft * vAlpha);
       }`
   }));
@@ -185,7 +231,7 @@ function createShimmer(time) {
     transparent: true,
     depthWrite: false,
     blending: AdditiveBlending,
-    uniforms: { time },
+    uniforms: { time, strength: { value: 1 } },
     vertexShader: `
       varying vec2 vUv;
       void main() {
@@ -194,25 +240,44 @@ function createShimmer(time) {
       }`,
     fragmentShader: `
       uniform float time;
+      uniform float strength;
       varying vec2 vUv;
       void main() {
         float x = vUv.x * 150.0;
         float bend = sin(x * 1.3 + time * 1.7) * 0.6 + sin(x * 0.47 - time * 1.1);
         float waves = 0.5 + 0.5 * sin(vUv.y * 60.0 - time * 2.4 + bend * 2.2);
-        float fade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.35, vUv.y);
-        gl_FragColor = vec4(1.0, 0.85, 0.6, fade * (0.06 + waves * 0.045));
+        float fade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.35, 1.0, vUv.y));
+        gl_FragColor = vec4(1.0, 0.85, 0.6, fade * (0.06 + waves * 0.045) * strength);
       }`
   }));
   shimmer.position.set(0, 1.7, -27);
   return shimmer;
 }
 
-export function createLandscape({ time, pixelRatio, sunDirection }) {
+export function createLandscape({ time, pixelRatio, sunDirection, wetness, fog }) {
   const group = new Group();
   const shimmer = createShimmer(time);
-  group.add(
-    createSky(sunDirection), createGround(), createRocks(), createHills(), createVillage(),
-    createDust(time, pixelRatio), shimmer
-  );
-  return { group, shimmer };
+  const sky = createSky(sunDirection);
+  const dust = createDust(time, pixelRatio);
+  const { village, setLight } = createVillage(pixelRatio);
+  group.add(sky, createGround(wetness), createRocks(wetness), createHills(wetness), village, dust, shimmer);
+  const blend = (target, [dry, living, evening], mood) =>
+    target.lerpColors(dry, living, mood.living).lerp(evening, mood.evening);
+
+  return {
+    group,
+    setMood(mood) {
+      blend(sky.material.uniforms.horizon.value, HORIZON, mood);
+      blend(sky.material.uniforms.zenith.value, ZENITH, mood);
+      fog.color.copy(sky.material.uniforms.horizon.value);
+      // Water settles the dust and cools the air.
+      dust.material.uniforms.strength.value = 1 - mood.living * 0.75;
+      shimmer.material.uniforms.strength.value = 1 - mood.living;
+      setLight(mood.village);
+    },
+    setQuality({ moving, low }) {
+      shimmer.visible = moving && !low && shimmer.material.uniforms.strength.value > 0.01;
+      dust.geometry.setDrawRange(0, low ? DUST_COUNT_LOW : DUST_COUNT);
+    }
+  };
 }

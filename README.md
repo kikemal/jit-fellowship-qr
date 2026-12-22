@@ -1,6 +1,6 @@
-# JiT Fellowship QR story — Task 3
+# JiT Fellowship QR story — Task 4
 
-Text-first, mobile-first story with a 3D world behind it. No water effects or QR generation yet.
+Text-first, mobile-first story with a 3D world and a living-water transformation behind it. No QR generation yet.
 
 ## 3D world
 
@@ -8,7 +8,9 @@ The world lives in `src/world/` and uses Three.js with simple shapes only. It lo
 
 - `shots.js`: camera and character positions for each scene. Edit this to change framing. Keep one entry per scene in `src/content.js`, in the same order.
 - `landscape.js`, `well.js`, `figures.js`: the shapes.
-- `index.js`: lights, movement, and when to draw.
+- `mood.js`: when the burden, light, water and evening happen. Edit this to change timing.
+- `burden.js`, `water.js`: the yoke, stream, fountain, spray and spreading color.
+- `index.js`: lights, movement, and when to draw. `MOOD_SECONDS` sets the overall pace.
 
 ## Local development
 
@@ -37,4 +39,4 @@ The workflow needs these token permissions, which are already declared in `deplo
 
 Do not push or deploy until you have reviewed the files and approved the Git commands.
 
-Next: add water effects, performance checks and QR generation in separate tasks.
+Next: add performance checks and QR generation in separate tasks.

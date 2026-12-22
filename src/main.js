@@ -36,6 +36,7 @@ async function share() {
 function render() {
   const scene = scenes[index];
   app.replaceChildren();
+  document.documentElement.dataset.scene = scene.id;
   const shell = el('div', 'shell');
   shell.dataset.scene = scene.id;
   const header = el('header', 'header');
@@ -58,7 +59,7 @@ function render() {
 async function loadWorld() {
   const container = el('div', 'world');
   container.setAttribute('aria-hidden', 'true');
-  document.body.prepend(container);
+  app.before(container);
   try {
     const { createWorld } = await import('./world/index.js');
     world = createWorld(container, {
@@ -81,5 +82,10 @@ document.addEventListener('touchend', e => {
   if (Math.abs(delta) > 80) go(index + (delta < 0 ? 1 : -1));
   touchStart = null;
 }, { passive: true });
+// Persistent gradient layers. They stay behind the 3D world and carry the
+// ochre-to-teal change on their own when WebGL is unavailable.
+const backdrop = el('div', 'backdrop');
+backdrop.setAttribute('aria-hidden', 'true');
+document.body.prepend(backdrop);
 render();
 loadWorld();

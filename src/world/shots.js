@@ -12,12 +12,12 @@ export const shots = [
   { camera: [3.3, 1.9, 7.2], target: [0.15, 0.85, 0.2], woman: [2, -0.4], heading: -1.33, womanHere: 1, strangerHere: 1, jarDown: 0 },
   // 4-6. The camera moves gently around the encounter
   { camera: [0.7, 1.7, 7.6], target: [-0.1, 0.9, 0.3], woman: [1.8, 0.35], heading: -1.53, womanHere: 1, strangerHere: 1, jarDown: 0 },
-  { camera: [-3.3, 2.1, 6.9], target: [0, 0.9, 0.2], woman: [1.8, 0.35], heading: -1.53, womanHere: 1, strangerHere: 1, jarDown: 0 },
+  { camera: [-3.2, 2.2, 7.6], target: [0.4, 0.95, 0.2], woman: [1.8, 0.35], heading: -1.53, womanHere: 1, strangerHere: 1, jarDown: 0 },
   { camera: [-0.9, 3.5, 7], target: [0, 0.75, 0.2], woman: [1.8, 0.35], heading: -1.53, womanHere: 1, strangerHere: 1, jarDown: 0 },
-  // 7. Close to the well, ready for the water in Task 4
+  // 7. Close to the well as the water rises
   { camera: [0.6, 3.7, 5.6], target: [0, 0.7, 0.1], woman: [1.8, 0.35], heading: -1.53, womanHere: 1, strangerHere: 1, jarDown: 0 },
   // 8. She leaves the jar and walks to the village
-  { camera: [-1.2, 2.3, 7.2], target: [3.9, 1.1, -9.6], woman: [4, -9.5], heading: -3.36, womanHere: 1, strangerHere: 1, jarDown: 1 },
+  { camera: [-1.4, 2.7, 10.8], target: [3.9, 1.1, -9.6], woman: [4, -9.5], heading: -3.36, womanHere: 1, strangerHere: 1, jarDown: 1 },
   // 9. A quiet wide view behind the end card
   { camera: [-0.6, 4.2, 14], target: [0.8, 1, -2], woman: [6.2, -19], heading: -3.36, womanHere: 1, strangerHere: 1, jarDown: 1 }
 ];
