@@ -1,6 +1,6 @@
-# JiT Fellowship QR story — Task 5
+# JiT Fellowship QR story — Task 6
 
-Text-first, mobile-first story with a 3D world and a living-water transformation behind it. No QR generation yet.
+Text-first, mobile-first story with a 3D world and a living-water transformation behind it, and a printable QR code that opens it.
 
 ## 3D world
 
@@ -50,4 +50,22 @@ The workflow needs these token permissions, which are already declared in `deplo
 
 Do not push or deploy until you have reviewed the files and approved the Git commands.
 
-Next: QR code generation, in a separate task.
+## QR code
+
+The QR code opens `https://kikemal.github.io/jit-fellowship-qr/`.
+
+**Generate it:** run `npm install` once, then `npm run qr`. This replaces the two files in `public/qr/`:
+
+- `jit-fellowship-qr.png`: for documents, slides and small prints.
+- `jit-fellowship-qr.svg`: for posters and banners. It stays sharp at any size.
+
+**Print it:**
+
+- Keep it black on white, square, and with its full white border. Do not crop, stretch, recolor or add a logo.
+- Make it at least 3 cm wide for reading up close. For posters, allow about 1 cm of width for every 10 cm of scanning distance, so 20 cm wide for 2 metres.
+- Use matte paper if you can, because glare makes scanning harder.
+- Print at 100% size, then scan one test copy with an Android phone and an iPhone before printing the rest.
+
+**After a deployment:** normal updates to the story or design do not need a new QR code, because the address stays the same. Scan the code once to check that the site opens.
+
+> **Warning:** do not change the site address without making a new QR code. Renaming the repository, changing the GitHub username or adding a custom domain can all change it. If that happens, update `URL_TO_ENCODE` in `scripts/generate-qr.js`, run `npm run qr`, and replace every printed copy. Old prints keep pointing to the old address.
