@@ -11,7 +11,13 @@ import { createWater, createWetness } from './water.js';
 import { shots, worldAt } from './shots.js';
 import { moodAt } from './mood.js';
 
-const MAX_PIXEL_RATIO = 1.5;
+// Drawing quality, best first. Slow phones step down while the story plays.
+// ratio: sharpness cap. shadowEvery: redraw shadows on every nth moving frame.
+const QUALITY = [
+  { ratio: 1.5, particles: 'full', shadowEvery: 1 },
+  { ratio: 1, particles: 'few', shadowEvery: 2 },
+  { ratio: 0.8, particles: 'few', shadowEvery: 3 }
+];
 const MOVE_TIME = 0.7;        // Higher is slower. A move settles in roughly 4x this many seconds.
 const MOOD_SECONDS = 5;       // How long the burden, light and water take to play out going forward.
 const MOOD_BACK_SPEED = 3;    // Going back restores the earlier look this many times faster.
@@ -19,6 +25,9 @@ const AMBIENT_SECONDS = 4;    // Dust and shimmer ease to a stop this long after
 const FOUNTAIN_SECONDS = 14;  // Running water is given longer before it rests.
 const CUT_FADE_MS = 300;      // Matches the canvas opacity transition in style.css.
 const SLOW_FRAME_MS = 28;
+const MIN_FRAME_MS = 11;      // Skips extra frames on 120 Hz screens to save battery.
+const COMPILE_LIMIT_MS = 10000;
+const MAX_CONTEXT_LOSSES = 2; // After this many, keep the gradient for good.
 const FOUNTAIN_SCENES = [6, 7]; // Scenes 7 and 8, counting from zero.
 
 // Light colors for [dry noon, living water, evening].
@@ -26,18 +35,24 @@ const SUN = ['#fff0d0', '#fff1dc', '#ffd9a6'].map(color => new Color(color));
 const SKY_FILL = ['#f6dfb4', '#dcefe6', '#b9d6d6'].map(color => new Color(color));
 const GROUND_FILL = ['#8d6233', '#3b7d76', '#2c5f62'].map(color => new Color(color));
 
+// Lets taps and scrolling through between heavy steps.
+const breathe = () => new Promise(resolve => setTimeout(resolve));
+
 /**
- * Draws the 3D world into `container`. Throws if WebGL is unavailable; the
- * caller then keeps the plain gradient background.
+ * Draws the 3D world into `container`. Rejects if it cannot start; the caller
+ * then keeps the gradient background.
+ * currentScene: returns the reader's scene, which can change during loading.
+ * onVisible: whether the canvas has a picture worth showing.
+ * onFail: the world has shut itself down for good.
  */
-export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} } = {}) {
+export async function createWorld(container, { currentScene, onVisible, onFail }) {
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
   const canvas = renderer.domElement;
   const time = { value: 0 };
   const pixelRatio = { value: 1 };
-  let maxPixelRatio = MAX_PIXEL_RATIO;
-  // Start modest phones with fewer particles; watchSpeed() can also switch this on.
-  let low = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3;
+  let quality = 0;
+  // Modest phones get lighter shapes, shadows and particles from the start.
+  const low = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
 
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
@@ -54,7 +69,7 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   sun.target.position.set(1, 0, -3);
   sun.position.copy(sun.target.position).addScaledVector(sunDirection, 1.6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.setScalar(low ? 512 : 1024);
   Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
   sun.shadow.normalBias = 0.03;
   const fill = new HemisphereLight('#f6dfb4', '#8d6233', 1.3);
@@ -64,9 +79,11 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   mercyLight.position.set(-1.5, 1.5, 1.5);
   scene.add(sun, sun.target, fill, mercyLight);
 
+  await breathe();
   const wetness = createWetness(time);
-  const landscape = createLandscape({ time, pixelRatio, sunDirection, wetness, fog: scene.fog });
-  const water = createWater({ time, pixelRatio, wetness });
+  const landscape = createLandscape({ time, pixelRatio, sunDirection, wetness, fog: scene.fog, low });
+  const water = createWater({ time, pixelRatio, wetness, low });
+  await breathe();
   const burden = createBurden();
   const woman = createWoman();
   const stranger = createStranger();
@@ -77,15 +94,21 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   const jarOnGround = new Vector3(1.55, 0, 1.25);
   const jarCarried = new Vector3();
   const jarSwing = new Vector3(1.55, 1.75, 1.25);
-  let position = sceneIndex;     // Where the camera and figures are in the story.
-  let moodPosition = sceneIndex; // Where the effects are. They follow at a calmer pace.
-  let target = sceneIndex;
+  const listeners = new AbortController(); // One switch that removes every listener.
+  const { signal } = listeners;
+  let position = currentScene();     // Where the camera and figures are in the story.
+  let moodPosition = position; // Where the effects are. They follow at a calmer pace.
+  let target = position;
   let velocity = 0;
   let ambient = 0;
   let frameId = 0;
   let lastFrame = 0;
   let cutTimer = 0;
+  let frameCount = 0;
   let contextLost = false;
+  let contextLosses = 0;
+  let ready = false;
+  let disposed = false;
   let slowSamples = [];
 
   function pose() {
@@ -125,7 +148,8 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     );
     camera.lookAt(tx, ty, tz);
     applyMood();
-    renderer.shadowMap.needsUpdate = true;
+    // Always redraw shadows on the last frame of a move, so they end up exact.
+    if (settled() || frameCount % QUALITY[quality].shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
   }
 
   function applyMood() {
@@ -148,7 +172,7 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     const width = container.clientWidth;
     const height = container.clientHeight;
     if (!width || !height) return;
-    pixelRatio.value = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+    pixelRatio.value = Math.min(window.devicePixelRatio || 1, QUALITY[quality].ratio);
     renderer.setPixelRatio(pixelRatio.value);
     renderer.setSize(width, height);
     camera.aspect = width / height;
@@ -161,10 +185,10 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   }
 
   function draw() {
-    if (contextLost || document.hidden) return;
-    const quality = { moving: !reducedMotion.matches, low };
-    landscape.setQuality(quality);
-    water.setQuality(quality);
+    if (!ready || contextLost || document.hidden) return;
+    const detail = { moving: !reducedMotion.matches, low: low || QUALITY[quality].particles === 'few' };
+    landscape.setQuality(detail);
+    water.setQuality(detail);
     renderer.render(scene, camera);
   }
 
@@ -196,18 +220,21 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     }
   }
 
-  // On a slow phone, give up the shimmer, some particles and some sharpness.
+  // If frames are slow, step down: first the shimmer, some particles and some
+  // sharpness, then a little more sharpness.
   function watchSpeed(ms) {
-    if (maxPixelRatio === 1) return;
+    if (quality === QUALITY.length - 1) return;
     slowSamples.push(ms);
     if (slowSamples.length < 50) return;
     const median = slowSamples.sort((a, b) => a - b)[25];
     slowSamples = [];
-    if (median > SLOW_FRAME_MS) { maxPixelRatio = 1; low = true; resize(); }
+    if (median > SLOW_FRAME_MS) { quality++; resize(); }
   }
 
   function frame(now) {
     frameId = 0;
+    if (lastFrame && now - lastFrame < MIN_FRAME_MS) { wake(); return; }
+    frameCount++;
     const elapsed = lastFrame ? now - lastFrame : 16;
     if (lastFrame) watchSpeed(elapsed);
     lastFrame = now;
@@ -227,7 +254,7 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   }
 
   function wake() {
-    if (!frameId && !contextLost && !document.hidden) frameId = requestAnimationFrame(frame);
+    if (ready && !frameId && !contextLost && !document.hidden) frameId = requestAnimationFrame(frame);
   }
   function sleep() {
     cancelAnimationFrame(frameId);
@@ -244,6 +271,7 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
   }
 
   function setScene(index) {
+    if (disposed) return;
     const next = Math.min(Math.max(index, 0), shots.length - 1);
     clearTimeout(cutTimer);
     canvas.style.opacity = '';
@@ -265,29 +293,67 @@ export function createWorld(container, { sceneIndex = 0, onAvailable = () => {} 
     wake();
   }
 
+  // Gives back all graphics memory and removes every listener.
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    ready = false;
+    sleep();
+    clearTimeout(cutTimer);
+    listeners.abort();
+    observer.disconnect();
+    scene.traverse(object => {
+      object.geometry?.dispose();
+      object.material?.dispose();
+      if (object.isInstancedMesh || object.isLight) object.dispose();
+    });
+    renderer.dispose();
+    renderer.forceContextLoss();
+    canvas.remove();
+  }
+  function fail() {
+    if (disposed) return;
+    dispose();
+    onFail();
+  }
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) sleep();
     else { draw(); if (!settled() || ambient > 0) wake(); }
-  });
-  reducedMotion.addEventListener('change', () => { if (reducedMotion.matches) jumpTo(target); else draw(); });
+  }, { signal });
+  reducedMotion.addEventListener('change', () => { if (reducedMotion.matches) jumpTo(target); else draw(); }, { signal });
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault(); // Lets the browser restore the context later.
     contextLost = true;
     sleep();
-    onAvailable(false);
-  });
+    onVisible(false);
+    if (++contextLosses > MAX_CONTEXT_LOSSES) setTimeout(fail);
+  }, { signal });
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
     jumpTo(target);
-    onAvailable(true);
-  });
+    onVisible(ready);
+  }, { signal });
 
+  // If this phone's graphics driver rejects a shader, use the gradient instead
+  // of showing a broken picture.
+  renderer.debug.onShaderError = () => setTimeout(fail);
+  const observer = new ResizeObserver(resize);
   container.append(canvas);
   resize();
-  // Prepare hidden effects now, so the water does not stutter when it first appears.
-  renderer.compile(scene, camera);
-  new ResizeObserver(resize).observe(container);
+  observer.observe(container);
+
+  // Prepare every effect in the background, including hidden ones, so the page
+  // stays responsive now and the water does not stutter when it first appears.
+  await Promise.race([
+    renderer.compileAsync(scene, camera),
+    new Promise(resolve => setTimeout(resolve, COMPILE_LIMIT_MS))
+  ]);
+  if (disposed) throw new Error('The 3D world failed while starting.');
+
+  ready = true;
+  jumpTo(currentScene());
   if (!reducedMotion.matches) { ambient = restTime(); wake(); }
-  onAvailable(true);
-  return { setScene };
+  onVisible(!contextLost);
+  return { setScene, dispose };
 }

@@ -26,9 +26,10 @@ function distanceToPath(x, z) {
   return Math.hypot(x - VILLAGE.x * t, z - VILLAGE.z * t);
 }
 
-function createGround(wetness) {
+function createGround(wetness, low) {
   const random = seededRandom(11);
-  const geometry = new PlaneGeometry(130, 130, 72, 72).rotateX(-Math.PI / 2);
+  const segments = low ? 44 : 72;
+  const geometry = new PlaneGeometry(130, 130, segments, segments).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors = new Float32Array(position.count * 3);
   const dry = new Color('#b9803f');
@@ -108,32 +109,45 @@ function createLampGlow(lamps, pixelRatio) {
   }));
 }
 
+// Many boxes sharing one material, drawn in a single call.
+function createBoxes(boxes, material) {
+  const mesh = new InstancedMesh(new BoxGeometry(1, 1, 1), material, boxes.length);
+  boxes.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+  return mesh;
+}
+
 function createVillage(pixelRatio) {
   const village = new Group();
   const wall = matte('#c9995f');
   const roof = matte('#a87545');
   const opening = matte('#4a3323', { emissive: '#ffb052', emissiveIntensity: 0 });
   const lamps = [];
+  const walls = [];
+  const roofs = [];
+  const openings = [];
+  const house = new Object3D();
+  const part = new Object3D();
+  const place = (list, position, size) => {
+    part.position.set(...position);
+    part.scale.set(...size);
+    part.updateMatrix();
+    list.push(house.matrix.clone().multiply(part.matrix));
+  };
   const houses = [
     [-5, 1, 3, 2.2, 2.6], [-1.6, -1.5, 3.4, 3.2, 3], [2.2, 0.6, 2.8, 2.4, 2.6],
     [5.4, -1, 3.2, 2.9, 2.8], [0.4, -5, 3, 4.2, 3], [-4.4, -4.5, 3.4, 3, 3], [8.4, 1, 2.6, 2, 2.4]
   ];
   for (const [x, z, width, height, depth] of houses) {
-    const house = new Group();
-    const body = new Mesh(new BoxGeometry(width, height, depth), wall);
-    body.position.y = height / 2;
-    const cap = new Mesh(new BoxGeometry(width + 0.25, 0.22, depth + 0.25), roof);
-    cap.position.y = height;
-    const door = new Mesh(new BoxGeometry(0.7, 1.4, 0.1), opening);
-    door.position.set(width * 0.15, 0.7, depth / 2);
-    const window = new Mesh(new BoxGeometry(0.45, 0.5, 0.1), opening);
-    window.position.set(width * -0.25, height * 0.62, depth / 2);
-    house.add(body, cap, door, window);
-    lamps.push(x + width * 0.15, 0.9, z + depth / 2 + 0.4);
     house.position.set(x, 0, z);
     house.rotation.y = x * 0.05;
-    village.add(house);
+    house.updateMatrix();
+    place(walls, [0, height / 2, 0], [width, height, depth]);
+    place(roofs, [0, height, 0], [width + 0.25, 0.22, depth + 0.25]);
+    place(openings, [width * 0.15, 0.7, depth / 2], [0.7, 1.4, 0.1]);
+    place(openings, [width * -0.25, height * 0.62, depth / 2], [0.45, 0.5, 0.1]);
+    lamps.push(x + width * 0.15, 0.9, z + depth / 2 + 0.4);
   }
+  village.add(createBoxes(walls, wall), createBoxes(roofs, roof), createBoxes(openings, opening));
   village.position.set(VILLAGE.x, groundHeight(VILLAGE.x, VILLAGE.z) - 0.3, VILLAGE.z);
   const glow = createLampGlow(lamps, pixelRatio);
   village.add(glow);
@@ -147,8 +161,8 @@ function createVillage(pixelRatio) {
   };
 }
 
-function createSky(sunDirection) {
-  const sky = new Mesh(new SphereGeometry(110, 24, 12), new ShaderMaterial({
+function createSky(sunDirection, low) {
+  const sky = new Mesh(new SphereGeometry(110, low ? 16 : 24, low ? 8 : 12), new ShaderMaterial({
     side: BackSide,
     depthWrite: false,
     fog: false,
@@ -254,13 +268,13 @@ function createShimmer(time) {
   return shimmer;
 }
 
-export function createLandscape({ time, pixelRatio, sunDirection, wetness, fog }) {
+export function createLandscape({ time, pixelRatio, sunDirection, wetness, fog, low }) {
   const group = new Group();
   const shimmer = createShimmer(time);
-  const sky = createSky(sunDirection);
+  const sky = createSky(sunDirection, low);
   const dust = createDust(time, pixelRatio);
   const { village, setLight } = createVillage(pixelRatio);
-  group.add(sky, createGround(wetness), createRocks(wetness), createHills(wetness), village, dust, shimmer);
+  group.add(sky, createGround(wetness, low), createRocks(wetness), createHills(wetness), village, dust, shimmer);
   const blend = (target, [dry, living, evening], mood) =>
     target.lerpColors(dry, living, mood.living).lerp(evening, mood.evening);
 

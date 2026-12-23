@@ -58,7 +58,7 @@ export function wettable(material, wetness) {
 }
 
 // The still or gently ringed surface inside the well.
-function createSurface(time) {
+function createSurface(time, low) {
   const material = new ShaderMaterial({
     uniforms: { time },
     vertexShader: passUv,
@@ -72,7 +72,7 @@ function createSurface(time) {
         gl_FragColor = vec4(color, 1.0);
       }`
   });
-  const surface = new Mesh(new CircleGeometry(0.88, 24), material);
+  const surface = new Mesh(new CircleGeometry(0.88, low ? 16 : 24), material);
   surface.rotation.x = -Math.PI / 2;
   return surface;
 }
@@ -122,12 +122,12 @@ function createStream(time) {
 }
 
 // Water lifting from the center of the well and curving back into it.
-function createFountain(time) {
+function createFountain(time, low) {
   const outline = [
     [0.2, 0], [0.13, 0.35], [0.11, 0.75], [0.15, 1.08], [0.26, 1.27],
     [0.41, 1.3], [0.55, 1.17], [0.65, 0.88], [0.71, 0.48], [0.74, 0]
   ].map(([r, y]) => new Vector2(r, y));
-  return new Mesh(new LatheGeometry(outline, 18), new ShaderMaterial({
+  return new Mesh(new LatheGeometry(outline, low ? 12 : 18), new ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
@@ -208,11 +208,11 @@ function createGlow(color, size, position) {
   return glow;
 }
 
-export function createWater({ time, pixelRatio, wetness }) {
+export function createWater({ time, pixelRatio, wetness, low }) {
   const group = new Group();
-  const surface = createSurface(time);
+  const surface = createSurface(time, low);
   const stream = createStream(time);
-  const fountain = createFountain(time);
+  const fountain = createFountain(time, low);
   const spray = createSpray(time, pixelRatio);
   const mercyGlow = createGlow('1.0, 0.76, 0.42', 5, [-1.9, 1, 0.5]);
   const waterGlow = createGlow('0.55, 0.95, 0.85', 4, [0, 1.3, 0]);

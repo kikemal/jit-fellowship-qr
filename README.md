@@ -1,4 +1,4 @@
-# JiT Fellowship QR story — Task 4
+# JiT Fellowship QR story — Task 5
 
 Text-first, mobile-first story with a 3D world and a living-water transformation behind it. No QR generation yet.
 
@@ -11,6 +11,17 @@ The world lives in `src/world/` and uses Three.js with simple shapes only. It lo
 - `mood.js`: when the burden, light, water and evening happen. Edit this to change timing.
 - `burden.js`, `water.js`: the yoke, stream, fountain, spray and spreading color.
 - `index.js`: lights, movement, and when to draw. `MOOD_SECONDS` sets the overall pace.
+
+## Slow phones and missing 3D
+
+- The text appears first. The 3D world then loads in its own file and fades in.
+- Phones with 4 or fewer processor cores, or 4 GB of memory or less, get lighter shapes, shadows and particles. If drawing is still slow, the `QUALITY` steps in `src/world/index.js` lower the sharpness.
+- If WebGL is missing or fails, the gradient background carries the story from ochre to teal. All text and buttons keep working.
+- To test this, run `npm run dev` and add `?fallback=webgl` (no 3D) or `?fallback=lost` (3D stops after 3 seconds and returns after 8) to the address. These only work in development.
+
+## Fonts
+
+`src/fonts/` holds Noto Serif Ethiopic 400, taken from `@fontsource/noto-serif-ethiopic` 5.3.1 and reduced with `subset-font`. It keeps the full main Ethiopic block (U+1200 to U+137F), so any Amharic text can be edited safely, plus basic Latin. The font license is in the same folder.
 
 ## Local development
 
@@ -39,4 +50,4 @@ The workflow needs these token permissions, which are already declared in `deplo
 
 Do not push or deploy until you have reviewed the files and approved the Git commands.
 
-Next: add performance checks and QR generation in separate tasks.
+Next: QR code generation, in a separate task.
